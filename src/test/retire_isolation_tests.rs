@@ -24,7 +24,11 @@ use super::tfs;
 use crate::batch::Batch;
 use crate::lsm::Tree;
 use crate::ring::{
-	CommitPipeline, PipelineHook, ADMISSION_PERMITS, COMMIT_RING_CAPACITY, RETIRE_EVERY_GROUPS,
+	CommitPipeline,
+	PipelineHook,
+	ADMISSION_PERMITS,
+	COMMIT_RING_CAPACITY,
+	RETIRE_EVERY_GROUPS,
 };
 use crate::test::retire_free_tests::{park_until, OpenOnDrop};
 use crate::{Error, InternalKeyKind, Key, Mode, TreeBuilder};
