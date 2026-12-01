@@ -15,7 +15,7 @@
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use tempdir::TempDir;
@@ -23,7 +23,9 @@ use tempdir::TempDir;
 use super::tfs;
 use crate::batch::Batch;
 use crate::lsm::Tree;
-use crate::ring::{PipelineHook, ADMISSION_PERMITS, COMMIT_RING_CAPACITY, RETIRE_EVERY_GROUPS};
+use crate::ring::{
+	CommitPipeline, PipelineHook, ADMISSION_PERMITS, COMMIT_RING_CAPACITY, RETIRE_EVERY_GROUPS,
+};
 use crate::test::retire_free_tests::{park_until, OpenOnDrop};
 use crate::{Error, InternalKeyKind, Key, Mode, TreeBuilder};
 
@@ -1342,13 +1344,19 @@ async fn a_conflict_loser_aborted_behind_a_flushing_group_gives_its_permit_back(
 				}
 			})
 		};
+		// Declared after `_open`, so dropped before it: a round that fails takes its hooks out
+		// before it lets the flusher go.
+		let hooks = ClearHooksOnDrop(Arc::downgrade(pipeline));
 		pipeline.set_publish_hook(Some(hook));
 
 		let writer_done = Arc::new(AtomicBool::new(false));
 		let retire_hook: Arc<dyn Fn() + Send + Sync> = {
 			let (gate, writer_done) = (Arc::clone(&gate), Arc::clone(&writer_done));
-			let (watched, held_retires) = (Arc::clone(pipeline), Arc::clone(&held_retires));
+			let (watched, held_retires) = (Arc::downgrade(pipeline), Arc::clone(&held_retires));
 			Arc::new(move || {
+				let Some(watched) = watched.upgrade() else {
+					return;
+				};
 				if gate.load(Ordering::SeqCst) == 2
 					&& watched.free_permits() == ADMISSION_PERMITS - 1
 				{
@@ -1398,12 +1406,24 @@ async fn a_conflict_loser_aborted_behind_a_flushing_group_gives_its_permit_back(
 			}
 		})
 		.await;
-		pipeline.set_publish_hook(None);
-		pipeline.set_retire_gap_hook(None);
+		drop(hooks);
 		commit_unique(&store, &format!("after{round}_"), 1).await;
 	}
 
 	let held = held_retires.load(Ordering::SeqCst);
 	assert!(held >= 2, "a retire ran at the writer's group {held} times, not twice");
 	within(30, "close", store.close()).await.unwrap();
+}
+
+/// Takes the publish and retire-gap hooks out of the pipeline when dropped, so that a test which
+/// fails part way leaves none of them installed. Weak, as the hooks are: the pipeline holds them.
+struct ClearHooksOnDrop(Weak<CommitPipeline>);
+
+impl Drop for ClearHooksOnDrop {
+	fn drop(&mut self) {
+		if let Some(pipeline) = self.0.upgrade() {
+			pipeline.set_publish_hook(None);
+			pipeline.set_retire_gap_hook(None);
+		}
+	}
 }
