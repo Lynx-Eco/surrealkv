@@ -1128,8 +1128,15 @@ impl CommitPipeline {
 					},
 					SlotRead::Pending => break,
 					// Unreachable while admission holds: an undrained entry
-					// still holds its permit, so it is never lapped.
-					SlotRead::Gone => {}
+					// still holds its permit, so it is never lapped, and `retire`
+					// never passes `drained`, so it is never freed. Skipping it
+					// would lose its permit for good.
+					SlotRead::Gone => debug_assert!(
+						false,
+						"entry {next} was gone before the flusher drained it (drained {drained}, \
+						 retired {}): its admission permit is lost",
+						self.ring.taken()
+					),
 				}
 				next += 1;
 			}
@@ -1211,7 +1218,7 @@ impl CommitPipeline {
 			if retire_due(groups_since_retire, entries_since_retire) {
 				groups_since_retire = 0;
 				entries_since_retire = 0;
-				self.retire();
+				self.retire(drained);
 				retired_pending = true;
 			}
 			// One chunk per group, so that the entries a long-lived transaction left behind
@@ -1455,7 +1462,14 @@ impl CommitPipeline {
 	/// prefix at least as high.
 	///
 	/// The ring slots and overflow entries it passes are left for `free_retired`.
-	fn retire(&self) {
+	///
+	/// LYNX PATCH (t_f846): never past `drained`, the last entry the flusher has drained. An entry
+	/// whose committer aborted it (a lost conflict) behind a group being flushed is complete, so
+	/// the completed prefix passes it when that group completes, before the flusher drains it. A
+	/// watermark above it frees its slot, the flusher reads the slot as gone and skips it without
+	/// taking its admission permit, and the permit never comes back: `close` then waits for the
+	/// flusher forever.
+	fn retire(&self, drained: u64) {
 		// Read the completed prefix before scanning the pins: a transaction
 		// that registers after the scan reads its window after this value.
 		let completed = self.ring.completed();
@@ -1470,7 +1484,7 @@ impl CommitPipeline {
 			Some(pin) => pin.min(completed),
 			None => completed,
 		};
-		self.ring.raise_taken(bound);
+		self.ring.raise_taken(bound.min(drained));
 	}
 
 	/// Frees up to `slots` of the ring slots and one chunk of the overflow entries that the retired

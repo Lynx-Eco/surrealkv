@@ -1299,3 +1299,111 @@ async fn measure_commit_latency_when_a_retire_frees_a_large_overflow() {
 		all[all.len() / 2]
 	);
 }
+
+/// LYNX PATCH (t_f846): a committer that loses a conflict while the group in front of it is
+/// being flushed aborts its entry, and the flusher's next `advance_completed` carries the completed
+/// prefix over that entry before the flusher has drained it. A retire at that group must not raise
+/// the watermark past what the flusher drained: the slot would be freed, the flusher would read it
+/// as gone and skip it without taking its admission permit, and that permit would never come back,
+/// so `close` would wait for the flusher forever.
+///
+/// The retire that matters is the one at the writer's group while the loser's entry is undrained,
+/// which is when every admission permit but the loser's is free. The writer's own pin, held until
+/// its `commit` returns, is below the loser's entry and would bound that retire by itself, so the
+/// retire-gap hook holds the retire, after it read the completed prefix and before it scans the
+/// pins, until the writer's commit has returned. Only `drained` then keeps the watermark below the
+/// loser's entry.
+///
+/// Each round is three groups (the held writer, the aborted loser, one plain commit), and three is
+/// prime to `RETIRE_EVERY_GROUPS`, so a retire lands on the writer's group once in every
+/// `RETIRE_EVERY_GROUPS` rounds whatever the phase the rounds start in. The test runs until that
+/// happened twice, and fails if it did not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_conflict_loser_aborted_behind_a_flushing_group_gives_its_permit_back() {
+	let (store, _dir) = create_store();
+	commit_unique(&store, "history", 3).await;
+	let pipeline = &store.core.commit_pipeline;
+	let all_free = || pipeline.free_permits() == ADMISSION_PERMITS;
+	// Retires that ran at the writer's group with the loser's entry undrained.
+	let held_retires = Arc::new(AtomicUsize::new(0));
+
+	for round in 0..(4 * RETIRE_EVERY_GROUPS) {
+		if held_retires.load(Ordering::SeqCst) >= 2 {
+			break;
+		}
+		// 0 armed, 1 the flusher is parked after the group's flush, 2 released
+		let gate = Arc::new(AtomicUsize::new(0));
+		let _open = OpenOnDrop(Arc::clone(&gate), 2);
+		let hook: Arc<dyn Fn() + Send + Sync> = {
+			let gate = Arc::clone(&gate);
+			Arc::new(move || {
+				if gate.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+					park_until(|| gate.load(Ordering::SeqCst) == 2);
+				}
+			})
+		};
+		pipeline.set_publish_hook(Some(hook));
+
+		let writer_done = Arc::new(AtomicBool::new(false));
+		let retire_hook: Arc<dyn Fn() + Send + Sync> = {
+			let (gate, writer_done) = (Arc::clone(&gate), Arc::clone(&writer_done));
+			let (watched, held_retires) = (Arc::clone(pipeline), Arc::clone(&held_retires));
+			Arc::new(move || {
+				if gate.load(Ordering::SeqCst) == 2
+					&& watched.free_permits() == ADMISSION_PERMITS - 1
+				{
+					park_until(|| writer_done.load(Ordering::SeqCst));
+					held_retires.fetch_add(1, Ordering::SeqCst);
+				}
+			})
+		};
+		pipeline.set_retire_gap_hook(Some(retire_hook));
+
+		let key = format!("contended{round}");
+		let writer = {
+			let (store, key) = (Arc::clone(&store), key.clone());
+			let writer_done = Arc::clone(&writer_done);
+			tokio::spawn(async move {
+				let mut txn = store.begin().unwrap();
+				txn.set(key.as_bytes(), b"writer").unwrap();
+				// `commit` releases the transaction's pin before it returns.
+				let committed = txn.commit().await;
+				writer_done.store(true, Ordering::SeqCst);
+				committed
+			})
+		};
+		within(10, "the flusher to reach the gate", async {
+			while gate.load(Ordering::SeqCst) != 1 {
+				tokio::time::sleep(Duration::from_millis(1)).await;
+			}
+		})
+		.await;
+
+		// The writer's entry is decided but not complete: the loser's claim behind it conflicts and
+		// aborts, and the completed prefix cannot pass the writer's entry yet.
+		let mut loser = store.begin().unwrap();
+		loser.set(key.as_bytes(), b"loser").unwrap();
+		let lost = within(10, "the loser's commit", loser.commit()).await;
+		assert!(matches!(lost, Err(Error::TransactionWriteConflict)), "round {round}: {lost:?}");
+		drop(loser);
+
+		gate.store(2, Ordering::SeqCst);
+		within(10, "the writer's commit", writer).await.unwrap().unwrap();
+
+		// The flusher drains the aborted entry in the pass after the writer's group, and takes its
+		// permit then.
+		within(10, &format!("round {round}: every admission permit to come back"), async {
+			while !all_free() {
+				tokio::time::sleep(Duration::from_millis(1)).await;
+			}
+		})
+		.await;
+		pipeline.set_publish_hook(None);
+		pipeline.set_retire_gap_hook(None);
+		commit_unique(&store, &format!("after{round}_"), 1).await;
+	}
+
+	let held = held_retires.load(Ordering::SeqCst);
+	assert!(held >= 2, "a retire ran at the writer's group {held} times, not twice");
+	within(30, "close", store.close()).await.unwrap();
+}
