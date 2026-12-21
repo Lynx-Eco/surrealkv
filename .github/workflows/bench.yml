@@ -19,7 +19,7 @@ jobs:
       - name: Install latest stable Rust
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
 
       - name: Cache dependencies
         uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3.5.0
@@ -42,7 +42,7 @@ jobs:
       - name: Install latest stable Rust
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
 
       - name: Cache dependencies
         uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3.5.0

@@ -47,7 +47,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           targets: ${{ matrix.target }}
           components: rustfmt, clippy
 
@@ -86,7 +86,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           components: rustfmt, clippy
 
       - name: Install cargo-deny
@@ -146,7 +146,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           components: clippy
 
       - name: Clippy
@@ -185,7 +185,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
 
       - name: Test
         env:
@@ -209,7 +209,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
 
       # One test at a time: the strict settings are meant for tests that run on one thread.
       - name: Test
@@ -259,7 +259,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
           components: clippy
 
@@ -287,7 +287,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
 
       # Pinned: an unpinned install once gave wasm-pack v0.9.1, which does not accept `--test`, and
@@ -419,7 +419,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           targets: ${{ matrix.target }}
 
       - name: Build
@@ -439,7 +439,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           targets: aarch64-linux-android
 
       - name: Configure Android NDK toolchain
