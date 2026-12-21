@@ -17,7 +17,6 @@ license = "Apache-2.0"
 readme = "CARGO.md"
 description = "A low-level, versioned, embedded, ACID-compliant, key-value database for Rust"
 repository = "https://github.com/surrealdb/surrealkv"
-homepage = "https://github.com/surrealdb/surrealkv"
 documentation = "https://docs.rs/surrealkv/"
 keywords = ["lmdb", "rocksdb", "sled", "redb", "tikv"]
 categories = ["database-implementations", "concurrency", "data-structures"]
